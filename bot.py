@@ -173,9 +173,10 @@ async def on_message(message):
         await handle_misc(message, content)
         return
 
-    if content.startswith("/") and " " not in content:
-        await handle_armory(message, content)
-        return
+    if re.match(r"^/[A-Za-z가-힣0-9_]{2,20}$", content):
+        if content not in {"/보석", "/현황", "/초기화", "/혜진", "/유각", "/남은시간"}:
+            await handle_armory(message, content)
+            return
 
     return True
 
