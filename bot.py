@@ -11,7 +11,6 @@ try:
 except ModuleNotFoundError:
     ZoneInfo = None
 from critical import *
-from wcwidth import wcswidth
 
 load_dotenv()
 
@@ -46,60 +45,6 @@ except Exception:
     KST = datetime.timezone(datetime.timedelta(hours=9))
 
 # =========================
-# 요일별 레이드 일정
-# =========================
-RAID_SCHEDULE = {
-    "월요일": [],
-
-    "화요일": [],
-
-    "수요일": [
-        ["4막버스", "또딴a", "나혜찌니"],
-        ["세르카노말", "강겸필", "도빵울"],
-        ["세르카노말", "이겸필", "이콩덩"],
-        ["세르카노말", "리퍼길동이", "블레이드"],
-        ["세르카하드", "암살자길동", "이풀립"],
-        ["세르카하드", "저달호", "콩당콩설"],
-        ["종막노말", "강겸필", "이콩덩"],
-    ],
-
-    "목요일": [
-        ["4막노말버스", "바훈", "또아가"],
-        ["종막노말버스", "배쉬증함", "적묵법"],
-        ["4막노말버스", "휴지", "적묵법"],
-        ["종막노말버스", "리퍼님", "흐앙"],
-        ["4막노말버스", "상소", "흐앙"],
-        ["종막노말버스", "바훈", "나혜찌니"],
-        ["4막노말버스", "배쉬증함", "이풀립"],
-        ["종막노말버스", "상소", "콩당콩설"],
-        ["4막노말버스", "리퍼님", "콩당콩설"],
-        ["종막노말버스", "김겸필", "이풀립"],
-    ],
-
-    "금요일": [
-        ["4노 본1부3 버스", "스윽(본)", "도화가"],
-        ["4노 본1부3 버스", "박겸필", "이콩덩"],
-        ["4노 본1부3 버스", "이겸필", "혜진이"],
-        ["4노 본1부3 버스", "최겸필", "도빵울"],
-        ["종막 버스", "이겸필", "또아가"],
-        ["종막 버스", "김겸필", "블레이드"],
-        ["종막 버스", "아가혜찡", "콩당콩설"],
-        ["종막 버스", "휴지", "도빵울"],
-    ],
-
-    "토요일": [],
-
-    "일요일": [
-        ["세르카하드", "리퍼님", "흐앙계란주께"],
-        ["세르카하드", "바훈", "적묵법"],
-        ["종막하드", "스읔", "혜진이"],
-        ["세르카 하드버스", "상소", "혜진이"],
-        ["세르카 하드버스", "스읔", "나혜찌니"],
-        ["세르카 하드버스", "휴지", "또아가"],
-    ],
-}
-
-# =========================
 # 쌀먹/분배 데이터
 # =========================
 targets = {
@@ -117,7 +62,6 @@ progress = {
 }
 
 DATA_FILE = "account_data.json"
-SCHEDULE_SENT_FILE = "schedule_sent.json"
 
 def save_data(data):
     with open(DATA_FILE, "w", encoding="utf-8") as f:
@@ -152,16 +96,6 @@ def load_data():
         data["start_date"] = str(datetime.date.today())
 
     return data
-
-def load_schedule_sent():
-    if not os.path.exists(SCHEDULE_SENT_FILE):
-        return {"last_sent_date": ""}
-    with open(SCHEDULE_SENT_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-def save_schedule_sent(data):
-    with open(SCHEDULE_SENT_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
 
 async def send_alert_message(text: str):
     if not bot.is_ready():
@@ -223,7 +157,6 @@ async def start_http_server():
 
 
 data = load_data()
-schedule_sent_data = load_schedule_sent()
 
 progress = data["progress"]
 start_date = datetime.date.fromisoformat(data["start_date"])
@@ -254,70 +187,12 @@ def get_json_headers():
     }
 
 # =========================
-# 레이드 일정 메시지
-# =========================
-def get_korean_weekday_name(dt: datetime.datetime) -> str:
-    weekday_map = {
-        0: "월요일",
-        1: "화요일",
-        2: "수요일",
-        3: "목요일",
-        4: "금요일",
-        5: "토요일",
-        6: "일요일",
-    }
-    return weekday_map[dt.weekday()]
-
-def build_schedule_message(day_name: str) -> str:
-    rows = RAID_SCHEDULE.get(day_name, [])
-
-    if not rows:
-        return f"📅 {day_name} 레이드 일정\n```등록된 일정 없음```"
-
-    def put_at(base: str, text: str, col: int) -> str:
-        now = wcswidth(base)
-        if now < col:
-            base += " " * (col - now)
-        return base + str(text)
-
-    RAID_COL = 0
-    MEMBER1_COL = 14
-    MEMBER2_COL = 28
-
-    lines = []
-
-    header = ""
-    header = put_at(header, "레이드", RAID_COL)
-    header = put_at(header, "나", MEMBER1_COL)
-    header = put_at(header, "혜진", MEMBER2_COL)
-    lines.append(header)
-
-    lines.append("-" * max(wcswidth(header), 40))
-
-    for row in rows:
-        raid = str(row[0]).strip()
-        members = [str(x).strip() for x in row[1:] if x and str(x).strip()]
-
-        m1 = members[0] if len(members) > 0 else "-"
-        m2 = members[1] if len(members) > 1 else "-"
-
-        line = ""
-        line = put_at(line, raid, RAID_COL)
-        line = put_at(line, m1, MEMBER1_COL)
-        line = put_at(line, m2, MEMBER2_COL)
-        lines.append(line)
-
-    table = "\n".join(lines)
-    return f"📅 {day_name} 레이드 일정\n```{table}```"
-
-# =========================
 # 봇 이벤트
 # =========================
 @bot.event
 async def on_ready():
     await bot.tree.sync()
     bot.loop.create_task(monthly_check_loop())
-    bot.loop.create_task(raid_schedule_loop())
     print("봇 로그인 완료")
 
 @bot.event
@@ -327,15 +202,6 @@ async def on_message(message):
 
     content = message.content
     print(f"DEBUG on_message called: {content} from {message.author}")
-
-    if content == "/테스트레이드":
-        msg = build_schedule_message("수요일")
-        await message.channel.send(msg)
-        return
-
-    if content == "/오늘레이드":
-        await handle_today_raid(message, content)
-        return
 
     if content == "/남은시간":
         await handle_remaining_time(message, content)
@@ -411,31 +277,6 @@ async def on_message(message):
 # =========================
 # 자동 루프
 # =========================
-async def raid_schedule_loop():
-    await bot.wait_until_ready()
-
-    while not bot.is_closed():
-        try:
-            now = datetime.datetime.now(KST)
-            today_str = now.strftime("%Y-%m-%d")
-            today_name = get_korean_weekday_name(now)
-            channel = bot.get_channel(SCHEDULE_CHANNEL)
-
-            already_sent = schedule_sent_data.get("last_sent_date") == today_str
-
-            if now.hour == 19 and now.minute == 50 and not already_sent:
-                if channel:
-                    msg = build_schedule_message(today_name)
-                    await channel.send(msg)
-                    schedule_sent_data["last_sent_date"] = today_str
-                    save_schedule_sent(schedule_sent_data)
-
-            await asyncio.sleep(30)
-
-        except Exception as e:
-            print(f"[raid_schedule_loop ERROR] {e}")
-            await asyncio.sleep(30)
-
 async def monthly_check_loop():
     global start_date
     await bot.wait_until_ready()
@@ -475,16 +316,6 @@ async def monthly_check_loop():
 # =========================
 # 명령 처리
 # =========================
-async def handle_today_raid(message, content):
-    if content != "/오늘레이드":
-        return False
-
-    now = datetime.datetime.now(KST)
-    today_name = get_korean_weekday_name(now)
-    msg = build_schedule_message(today_name)
-    await message.channel.send(msg)
-    return True
-
 async def handle_crit(message, content):
     parts = content.split()
     if len(parts) != 2:
@@ -1128,7 +959,6 @@ async def handle_misc(message, content):
 async def help_cmd(interaction: discord.Interaction):
     await interaction.response.send_message(
         "📖 명령어 목록\n"
-        "/오늘레이드\n"
         "/17000(혜진이한테 유각분배 대신 버스비로 받을 금액)\n"
         "/나 or 에잇 17000(혜진이한테 유각분배 대신 버스비로 받은 금액)\n"
         "/분배초기화(그냥 귀찮아서 만든거)\n"
