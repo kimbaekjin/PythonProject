@@ -44,59 +44,6 @@ try:
 except Exception:
     KST = datetime.timezone(datetime.timedelta(hours=9))
 
-# =========================
-# 쌀먹/분배 데이터
-# =========================
-targets = {
-    "본계": 36,
-    "스카": 18,
-    "도화가": 18,
-    "리퍼": 30
-}
-
-progress = {
-    "본계": 0,
-    "스카": 0,
-    "도화가": 0,
-    "리퍼": 0
-}
-
-DATA_FILE = "account_data.json"
-
-def save_data(data):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-def load_data():
-    if not os.path.exists(DATA_FILE):
-        data = {
-            "start_date": str(datetime.date.today()),
-            "progress": {k: 0 for k in targets},
-            "gold": {
-                "my_gold": 0,
-                "eight_gold": 0
-            }
-        }
-        save_data(data)
-        return data
-
-    with open(DATA_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    if "gold" not in data:
-        data["gold"] = {
-            "my_gold": 0,
-            "eight_gold": 0
-        }
-
-    if "progress" not in data:
-        data["progress"] = {k: 0 for k in targets}
-
-    if "start_date" not in data:
-        data["start_date"] = str(datetime.date.today())
-
-    return data
-
 async def send_alert_message(text: str):
     if not bot.is_ready():
         try:
@@ -156,14 +103,6 @@ async def start_http_server():
     print(f"[cron] HTTP 서버 시작: 0.0.0.0:{CRON_PORT}")
 
 
-data = load_data()
-
-progress = data["progress"]
-start_date = datetime.date.fromisoformat(data["start_date"])
-
-my_gold = data["gold"]["my_gold"]
-eight_gold = data["gold"]["eight_gold"]
-
 count_4 = 0
 count_last = 0
 
@@ -192,7 +131,6 @@ def get_json_headers():
 @bot.event
 async def on_ready():
     await bot.tree.sync()
-    bot.loop.create_task(monthly_check_loop())
     print("봇 로그인 완료")
 
 @bot.event
@@ -202,10 +140,6 @@ async def on_message(message):
 
     content = message.content
     print(f"DEBUG on_message called: {content} from {message.author}")
-
-    if content == "/남은시간":
-        await handle_remaining_time(message, content)
-        return
 
     if content.startswith("/치적 "):
         await handle_crit(message, content)
@@ -239,79 +173,11 @@ async def on_message(message):
         await handle_misc(message, content)
         return
 
-    if content == "/분배초기화":
-        await handle_gold_status(message, content)
-        return
-
-    if content == "/내놔":
-        await handle_split_reset(message, content)
-        return
-
-    if re.match(r"^/\d+$", content):
-        await handle_split(message, content)
-        return
-
-    if re.match(r"^/(나|에잇) \d+$", content):
-        await handle_spend(message, content)
-        return
-
-    if message.channel.id == TARGET_CHANNEL:
-        if re.match(r"^/(본계|스카|도화가|리퍼) \d+$", content):
-            await handle_account(message, content)
-            return
-
-        if content == "/쌀먹초기화":
-            await handle_account_reset(message, content)
-            return
-
-        if content == "/쌀먹현황":
-            await handle_account_status(message, content)
-            return
-
     if content.startswith("/") and " " not in content:
         await handle_armory(message, content)
         return
 
     return True
-
-# =========================
-# 자동 루프
-# =========================
-async def monthly_check_loop():
-    global start_date
-    await bot.wait_until_ready()
-
-    warned = False
-
-    while not bot.is_closed():
-        now = datetime.date.today()
-
-        reset_date = start_date + datetime.timedelta(days=30)
-        warn_date = reset_date - datetime.timedelta(days=7)
-
-        channel = bot.get_channel(TARGET_CHANNEL)
-
-        if now == warn_date and not warned:
-            if channel:
-                await channel.send("⚠️ 일주일 후 월간 정산이 초기화됩니다.")
-            warned = True
-
-        if now >= reset_date:
-            for k in progress:
-                progress[k] = 0
-
-            start_date = now
-
-            data["progress"] = progress
-            data["start_date"] = str(start_date)
-            save_data(data)
-
-            warned = False
-
-            if channel:
-                await channel.send("🔄 월간 정산이 초기화되었습니다.")
-
-        await asyncio.sleep(86400)
 
 # =========================
 # 명령 처리
@@ -366,52 +232,6 @@ async def handle_crit(message, content):
     except Exception as e:
         await message.channel.send(f"❌ 치적 계산 중 오류 발생: {e}")
         return False
-
-async def handle_account_reset(message, content):
-    global start_date
-
-    if content != "/쌀먹초기화":
-        return False
-
-    for k in progress:
-        progress[k] = 0
-
-    start_date = datetime.date.today()
-
-    data["progress"] = progress
-    data["start_date"] = str(start_date)
-    save_data(data)
-
-    await message.channel.send("🔄 쌀먹 현황이 초기화되었습니다.")
-    return True
-
-async def handle_account_status(message, content):
-    if content != "/쌀먹현황":
-        return False
-
-    await send_status(message.channel)
-    return True
-
-async def handle_remaining_time(message, content):
-    if content != "/남은시간":
-        return False
-
-    now = datetime.datetime.now()
-    reset_datetime = datetime.datetime.combine(start_date + datetime.timedelta(days=30), datetime.time(0, 0))
-
-    remaining = reset_datetime - now
-    if remaining.total_seconds() < 0:
-        remaining = datetime.timedelta(seconds=0)
-
-    days = remaining.days
-    hours, rem = divmod(remaining.seconds, 3600)
-    minutes, seconds = divmod(rem, 60)
-
-    await message.channel.send(
-        f"⏳ 월간 정산까지 남은 시간: {days}일 {hours}시간 {minutes}분 {seconds}초"
-    )
-
-    return True
 
 async def handle_armory(message, content):
     if not content.startswith("/"):
@@ -623,57 +443,6 @@ async def handle_gem(message, content):
     await message.channel.send(result_msg)
     return True
 
-async def handle_gold_status(message, content):
-    global my_gold, eight_gold
-
-    if content != "/분배초기화":
-        return False
-
-    my_gold = 0
-    eight_gold = 0
-
-    data["gold"]["my_gold"] = my_gold
-    data["gold"]["eight_gold"] = eight_gold
-    save_data(data)
-
-    await message.channel.send(
-        "💰 분배 데이터 초기화 완료\n"
-        "나 : 0\n"
-        "에잇 : 0"
-    )
-
-    return True
-
-async def handle_split_reset(message, content):
-    if content != "/내놔":
-        return False
-
-    await message.channel.send(
-        f"💰 받아야하는 골드\n"
-        f"나 : {my_gold}\n"
-        f"에잇 : {eight_gold}"
-    )
-
-    return True
-
-async def send_status(channel):
-    msg = "📊 이번달 진행 상황\n\n"
-
-    total_now = 0
-    total_target = sum(targets.values())
-
-    for acc in targets:
-        current = progress[acc]
-        target = targets[acc]
-        remain = target - current
-        total_now += current
-
-        msg += f"{acc} : {current}/{target} (남음 {remain})\n"
-
-    msg += f"\n💰 총합 : {total_now}/{total_target}"
-
-    await channel.send(msg)
-
 async def handle_engraving(message, content):
     if content != "/유각":
         return False
@@ -711,111 +480,7 @@ async def handle_engraving(message, content):
     await message.channel.send(result_msg)
     return True
 
-async def handle_account(message, content):
-    parts = content.split()
-    if len(parts) != 2:
-        return False
-
-    name = parts[0][1:]
-    amount = parts[1]
-
-    if name not in targets:
-        return False
-
-    if not amount.isdigit():
-        return False
-
-    amount = int(amount)
-
-    progress[name] += amount
-    data["progress"] = progress
-    save_data(data)
-
-    await send_status(message.channel)
-    return True
-
-async def handle_spend(message, content):
-    global my_gold, eight_gold
-
-    if not content.startswith("/"):
-        return False
-
-    parts = content.split()
-
-    if len(parts) != 2:
-        return False
-
-    name = parts[0][1:]
-    amount = parts[1]
-
-    if not amount.isdigit():
-        return False
-
-    amount = int(amount)
-
-    if name == "나":
-        my_gold -= amount
-    elif name == "에잇":
-        eight_gold -= amount
-    else:
-        return False
-
-    data["gold"]["my_gold"] = my_gold
-    data["gold"]["eight_gold"] = eight_gold
-    save_data(data)
-
-    await message.channel.send(
-        f"💰 현재 골드\n"
-        f"나 : {my_gold}\n"
-        f"에잇 : {eight_gold}"
-    )
-
-    return True
-
-async def handle_split(message, content):
-    global my_gold, eight_gold
-
-    if not content.startswith("/"):
-        return False
-
-    cmd = content[1:]
-
-    if " " in cmd:
-        return False
-
-    if not cmd.isdigit():
-        return False
-
-    gold = int(cmd)
-    if gold > 150000:
-        split = int(gold * 0.95 / 4) - 2000
-    elif gold > 100000:
-        split = int(gold * 0.95 / 4) - 1500
-    elif gold > 50000:
-        split = int(gold * 0.95 / 4) - 1000
-    elif gold > 20000:
-        split = int(gold * 0.95 / 4) - 500
-    else:
-        split = int(gold * 0.95 / 4)
-
-    my_gold += split
-    eight_gold += split
-
-    data["gold"]["my_gold"] = my_gold
-    data["gold"]["eight_gold"] = eight_gold
-    save_data(data)
-
-    await message.channel.send(
-        f"💰 분배 결과\n"
-        f"나 : {my_gold}\n"
-        f"에잇 : {eight_gold}"
-    )
-
-    return True
-
 async def handle_auction(message, content):
-    global my_gold, eight_gold
-
     if not content.startswith("/"):
         return False
 
@@ -835,16 +500,9 @@ async def handle_auction(message, content):
 
     if party == 3:
         split = int(price * 0.95 / 3)
-
-        my_gold += split
-
-        data["gold"]["my_gold"] = my_gold
-        save_data(data)
-
         await message.channel.send(
-            f"💰 3인 분배 결과\n"
-            f"1인당 : {split:,} 골드\n\n"
-            f"나 : {my_gold}\n"
+            f"💰 3인 경매 계산\n"
+            f"1인당 : {split:,} 골드"
         )
         return True
 
@@ -959,11 +617,6 @@ async def handle_misc(message, content):
 async def help_cmd(interaction: discord.Interaction):
     await interaction.response.send_message(
         "📖 명령어 목록\n"
-        "/17000(혜진이한테 유각분배 대신 버스비로 받을 금액)\n"
-        "/나 or 에잇 17000(혜진이한테 유각분배 대신 버스비로 받은 금액)\n"
-        "/분배초기화(그냥 귀찮아서 만든거)\n"
-        "/내놔(현재 유각분배 대신 버스비로 받아야 하는 남은 금액)\n"
-        "/15000 4 or 8(/유각금액 인원수)\n"
         "/캐릭터이름 4막\n"
         "/캐릭터이름 종막\n"
         "/현황\n"
@@ -971,9 +624,21 @@ async def help_cmd(interaction: discord.Interaction):
     )
 
 async def main():
-    await start_http_server()
-    await bot.start(TOKEN)
+    try:
+        await start_http_server()
+        await bot.start(TOKEN)
+    except asyncio.CancelledError:
+        await bot.close()
+        raise
+    finally:
+        try:
+            await bot.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("[shutdown] 사용자 종료 요청으로 봇을 종료합니다.")
