@@ -109,6 +109,9 @@ count_last = 0
 TARGET_4 = 4
 TARGET_LAST = 4
 
+MESSAGE_DEDUPE_CACHE = {}
+MESSAGE_DEDUPE_WINDOW_SECONDS = 2.0
+
 # =========================
 # 공통 헤더
 # =========================
@@ -139,6 +142,19 @@ async def on_message(message):
         return
 
     content = message.content
+    now_ts = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    dedupe_key = (message.channel.id, message.author.id, content.strip())
+    last_seen = MESSAGE_DEDUPE_CACHE.get(dedupe_key)
+
+    if last_seen is not None and (now_ts - last_seen) <= MESSAGE_DEDUPE_WINDOW_SECONDS:
+        print(f"[dedupe] 같은 메시지 중복 무시: channel={message.channel.id}, author={message.author.id}, content={content}")
+        return
+
+    MESSAGE_DEDUPE_CACHE[dedupe_key] = now_ts
+    for old_key, old_ts in list(MESSAGE_DEDUPE_CACHE.items()):
+        if (now_ts - old_ts) > MESSAGE_DEDUPE_WINDOW_SECONDS:
+            del MESSAGE_DEDUPE_CACHE[old_key]
+
     print(f"DEBUG on_message called: {content} from {message.author}")
 
     if content.startswith("/치적 "):
@@ -242,96 +258,70 @@ async def handle_armory(message, content):
     if not char_name:
         return False
 
-    headers = get_auth_headers()
+    if not re.fullmatch(r"[A-Za-z0-9가-힣_]{2,20}", char_name):
+        return False
 
-    siblings_url = f"https://developer-lostark.game.onstove.com/characters/{char_name}/siblings"
-    armory_list = []
+    if char_name in {"보석", "현황", "초기화", "혜진", "유각", "남은시간"}:
+        return False
+
+    headers = get_auth_headers()
+    encoded = quote(char_name)
+    profile_url = f"https://developer-lostark.game.onstove.com/armories/characters/{encoded}/profiles"
+    gem_url = f"https://developer-lostark.game.onstove.com/armories/characters/{encoded}/gems"
+    gem_prices_local = await get_gem_prices()
 
     async with aiohttp.ClientSession() as session:
-        async with session.get(siblings_url, headers=headers) as resp:
+        async with session.get(profile_url, headers=headers) as resp:
             if resp.status != 200:
-                await message.channel.send("원정대 API 조회 실패")
+                await message.channel.send("캐릭터 정보를 찾을 수 없거나 API 조회에 실패했습니다.")
                 return True
-            siblings_data = await resp.json()
+            profile_data = await resp.json()
+            char_class = profile_data.get("CharacterClassName", "Unknown")
+            item_level = float(str(profile_data.get("ItemAvgLevel", "0")).replace(",", ""))
+            combat_power = profile_data.get("CombatPower", 0)
 
-        gem_prices_local = await get_gem_prices()
+        async with session.get(gem_url, headers=headers) as resp2:
+            if resp2.status != 200:
+                gems = []
+            else:
+                gem_data = await resp2.json()
+                gems_raw = gem_data.get("Gems")
+                if not isinstance(gems_raw, list):
+                    gems_raw = []
+                gems = [
+                    re.sub(r"<.*?>", "", g.get("Name", "")).strip().replace(" ", "")
+                    for g in gems_raw if g.get("Name")
+                ]
 
-        for c in siblings_data:
-            item_level = float(c["ItemAvgLevel"].replace(",", ""))
-            if item_level < 1660:
-                continue
-
-            single_name = c["CharacterName"]
-            encoded = quote(single_name)
-
-            profile_url = f"https://developer-lostark.game.onstove.com/armories/characters/{encoded}/profiles"
-            async with session.get(profile_url, headers=headers) as resp2:
-                if resp2.status != 200:
-                    continue
-                profile_data = await resp2.json()
-                char_class = profile_data.get("CharacterClassName", "Unknown")
-                combat_power = profile_data.get("CombatPower", 0)
-
-            gem_url = f"https://developer-lostark.game.onstove.com/armories/characters/{encoded}/gems"
-            async with session.get(gem_url, headers=headers) as resp3:
-                if resp3.status != 200:
-                    gems = []
-                else:
-                    gem_data = await resp3.json()
-                    gems_raw = gem_data.get("Gems")
-                    if not isinstance(gems_raw, list):
-                        gems_raw = []
-                    gems = [
-                        re.sub(r"<.*?>", "", g.get("Name", "")).strip().replace(" ", "")
-                        for g in gems_raw if g.get("Name")
-                    ]
-
-            armory_list.append({
-                "name": single_name,
-                "class": char_class,
-                "level": item_level,
-                "combat_power": combat_power,
-                "gems": gems
-            })
-
-    armory_list.sort(key=lambda x: x["level"], reverse=True)
-    grand_total = 0
     msg = "```css\n"
-    for c in armory_list:
-        msg += f"[{c['class']}] {c['name']} ({c['level']}, 전투력 {c['combat_power']})\n"
-        if c["gems"]:
-            gem_counter = Counter()
-            for g in c["gems"]:
-                clean_name, is_bound = clean_gem_name(g)
-                gem_counter[(clean_name, is_bound)] += 1
+    msg += f"[{char_class}] {char_name} ({item_level}, 전투력 {combat_power})\n"
 
-            total_price = 0
-            for (gem_name, is_bound), count in gem_counter.items():
-                display_name = f"{gem_name} (귀속)" if is_bound else gem_name
-                msg += f"• {display_name} x{count}\n"
+    if gems:
+        gem_counter = Counter()
+        for g in gems:
+            clean_name, is_bound = clean_gem_name(g)
+            gem_counter[(clean_name, is_bound)] += 1
 
-                if not is_bound:
-                    price = 0
-                    if gem_name in gem_prices_local:
-                        price = gem_prices_local[gem_name]
-                    elif "광휘" in gem_name:
-                        level_match = re.search(r"\d+레벨", gem_name)
-                        if level_match:
-                            level = level_match.group()
-                            price = gem_prices_local.get(f"{level} 겁화", 0)
-                    total_price += price * count
+        total_price = 0
+        for (gem_name, is_bound), count in gem_counter.items():
+            display_name = f"{gem_name} (귀속)" if is_bound else gem_name
+            msg += f"• {display_name} x{count}\n"
 
-                print(
-                    f"DEBUG {gem_name}, bound: {is_bound} -> price considered: {0 if is_bound else price}, count: {count}"
-                )
+            if not is_bound:
+                price = 0
+                if gem_name in gem_prices_local:
+                    price = gem_prices_local[gem_name]
+                elif "광휘" in gem_name:
+                    level_match = re.search(r"\d+레벨", gem_name)
+                    if level_match:
+                        level = level_match.group()
+                        price = gem_prices_local.get(f"{level} 겁화", 0)
+                total_price += price * count
 
-            msg += f"💰 보석 총 가격: {total_price:,} 골드\n"
-            grand_total += total_price
-        else:
-            msg += "• 보석 없음\n"
-        msg += "\n"
-    msg += "\n====================\n"
-    msg += f"🔥 원정대 총 보석 가격: {grand_total:,} 골드\n"
+        msg += f"💰 보석 총 가격: {total_price:,} 골드\n"
+    else:
+        msg += "• 보석 없음\n"
+
     msg += "```"
 
     await message.channel.send(msg)
